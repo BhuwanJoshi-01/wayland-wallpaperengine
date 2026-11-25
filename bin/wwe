@@ -448,6 +448,11 @@ def build_command(cfg, item, backend, properties):
                     "--hwdec=auto-safe", "--stop-screensaver=no",
                     # the extension mutes us while the desktop is not focused
                     f"--input-ipc-server={MPV_SOCKET}"]
+            # cap video wallpapers to the configured fps too (a 60 fps video otherwise makes GNOME
+            # redraw the background 60 times a second on every monitor)
+            fps = int(cfg.get("fps") or 0)
+            if fps > 0:
+                argv.append(f"--vf=fps={fps}")
             if scaling == "fill":
                 argv.append("--panscan=1.0")
             elif scaling == "stretch":

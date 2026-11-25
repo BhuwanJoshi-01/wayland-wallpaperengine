@@ -87,7 +87,7 @@ Logs: `journalctl --user -u wwe -f`
 | key | default | meaning |
 |---|---|---|
 | `wallpaper` | `null` | workshop id, project folder or video file |
-| `fps` | `30` | frame limit for scene and web wallpapers |
+| `fps` | `30` | frame limit for all wallpapers (scene, web and video) |
 | `volume` | `50` | 0–100 |
 | `silent` | `false` | mute the wallpaper |
 | `pause` | `focus` | GNOME: `focus` plays while the desktop is focused, and on monitors without windows; `fullscreen` pauses only for fullscreen windows; `never` |
