@@ -19,6 +19,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
+import {runWwe} from './wwe.js';
+
 const COLUMNS = 4;
 const THUMB_WIDTH = 168;
 const THUMB_HEIGHT = 95;
@@ -31,44 +33,13 @@ const VERTICAL = parseInt(Config.PACKAGE_VERSION, 10) >= 48
     ? {orientation: Clutter.Orientation.VERTICAL}
     : {vertical: true};
 
-function wweBinary() {
-    return GLib.find_program_in_path('wwe') ??
-        GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'wwe']);
-}
-
-// wwe does the actual work (scanning the workshop, changing the config); the
-// running `wwe run` applies changes by itself.
-function runWwe(args, cancellable) {
-    return new Promise((resolve, reject) => {
-        let proc;
-        try {
-            proc = Gio.Subprocess.new([wweBinary(), ...args],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
-        } catch (e) {
-            reject(e);
-            return;
-        }
-        proc.communicate_utf8_async(null, cancellable, (p, res) => {
-            try {
-                const [, stdout, stderr] = p.communicate_utf8_finish(res);
-                if (p.get_successful())
-                    resolve(stdout);
-                else
-                    reject(new Error(stderr.trim() || `wwe ${args.join(' ')} failed`));
-            } catch (e) {
-                reject(e);
-            }
-        });
-    });
-}
-
 function logFailure(e) {
     console.error(`[wayland-wallpaperengine] ${e.message}`);
 }
 
 export const WallpaperMenu = GObject.registerClass(
 class WallpaperMenu extends PanelMenu.Button {
-    _init() {
+    _init(onOpenPreferences = null) {
         super._init(0.5, 'Wallpaper Engine');
         this.add_child(new St.Icon({
             icon_name: 'preferences-desktop-wallpaper-symbolic',
@@ -140,6 +111,14 @@ class WallpaperMenu extends PanelMenu.Button {
         this.menu.addAction('Browse Steam Workshop', () => {
             Gio.AppInfo.launch_default_for_uri_async(WORKSHOP_URI, null, null, null);
         });
+
+        if (onOpenPreferences) {
+            this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+            this.menu.addAction('Settings…', () => {
+                this.menu.close();
+                onOpenPreferences();
+            });
+        }
 
         this.menu.connect('open-state-changed', (_menu, open) => {
             if (open)

@@ -11,20 +11,19 @@
 // (muted: input.js plays sound only while the desktop is focused).
 
 import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {DatagramSender} from './control-socket.js';
 import {EmptyMonitors} from './monitors.js';
 import {desktopActive, isRenderer} from './renderer.js';
+import {CONFIG_PATH} from './wwe.js';
 
 // wwe's config; the extension only reads "pause":
 //   "focus"      (default) play while the desktop is focused, and on monitors
 //                without windows
 //   "fullscreen" pause only while another window is fullscreen
 //   "never"
-const CONFIG_PATH = GLib.build_filenamev([GLib.get_user_config_dir(), 'wwe', 'config.json']);
 const PAUSE_MODES = new Set(['focus', 'fullscreen', 'never']);
 
 export class PauseController {

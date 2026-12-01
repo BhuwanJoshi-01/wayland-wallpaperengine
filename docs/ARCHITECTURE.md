@@ -14,6 +14,8 @@
 | `extension/<uuid>/input.js` | Pointer forwarding and desktop-only audio. |
 | `extension/<uuid>/control-socket.js` | Non-blocking datagrams to `wwe run` and the renderer. |
 | `extension/<uuid>/picker.js` | Top bar wallpaper picker; talks to `wwe` only. |
+| `extension/<uuid>/prefs.js` | Libadwaita preferences window for all `wwe` settings (General, Audio & Input, Advanced). |
+| `extension/<uuid>/wwe.js` | Shared `wwe` CLI runner and config path (free of Shell and GTK imports). |
 | `systemd/wwe.service` | User unit that runs `wwe run` with the graphical session. |
 | `install.sh`, `uninstall.sh` | Per-user install / removal; `install.sh` also bootstraps itself when piped from curl. |
 | `scripts/deps.sh` | Distribution package names (apt, dnf, pacman, zypper). |
