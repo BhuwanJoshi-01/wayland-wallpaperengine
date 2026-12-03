@@ -19,13 +19,14 @@ const FPS_DEBOUNCE_MS = 400;
 const RELOAD_DEBOUNCE_MS = 150;
 
 const DEFAULT_SETTINGS = {
-    source: 'wallpaper-engine',
+    source: 'manual',
     fps: 30,
     silent: false,
     volume: 50,
     automute: false,
     audio_processing: false,
     pause: 'focus',
+    override_wallpaper: false,
     scaling: 'fill',
     gpu: 'igpu',
     backend: 'auto',
@@ -220,6 +221,7 @@ export default class WaylandWallpaperEnginePreferences extends ExtensionPreferen
             flushWrites();
         };
 
+        // Page 1: General
         const generalPage = new Adw.PreferencesPage({
             title: 'General',
             icon_name: 'preferences-desktop-wallpaper-symbolic',
@@ -298,6 +300,13 @@ export default class WaylandWallpaperEnginePreferences extends ExtensionPreferen
             onChange: value => queueWrite({pause: value}),
         });
         displayGroup.add(pauseCombo.row);
+
+        const overrideWallpaperSwitch = makeSwitchRow({
+            title: 'Override Wallpaper Image',
+            subtitle: 'Save a snapshot of the active wallpaper as GNOME\'s static desktop and lock screen background; restores your original image when turned off',
+            onChange: active => queueWrite({override_wallpaper: active}),
+        });
+        displayGroup.add(overrideWallpaperSwitch.row);
         generalPage.add(displayGroup);
 
         const graphicsGroup = new Adw.PreferencesGroup({
@@ -320,7 +329,7 @@ export default class WaylandWallpaperEnginePreferences extends ExtensionPreferen
         graphicsGroup.add(videoPlayerCombo.row);
         generalPage.add(graphicsGroup);
 
-
+        // Page 2: Audio & Input
         const audioPage = new Adw.PreferencesPage({
             title: 'Audio & Input',
             icon_name: 'audio-volume-high-symbolic',
@@ -417,7 +426,7 @@ export default class WaylandWallpaperEnginePreferences extends ExtensionPreferen
         inputGroup.add(disableMouseSwitch.row);
         audioPage.add(inputGroup);
 
-
+        // Page 3: Advanced
         const advancedPage = new Adw.PreferencesPage({
             title: 'Advanced',
             icon_name: 'preferences-system-symbolic',
@@ -626,6 +635,7 @@ export default class WaylandWallpaperEnginePreferences extends ExtensionPreferen
         window.add(audioPage);
         window.add(advancedPage);
 
+        // Load & watch config
         const interactiveGroups = [
             sourceGroup, displayGroup, graphicsGroup,
             audioGroup, inputGroup, rendererGroup, maintenanceGroup,
@@ -643,6 +653,7 @@ export default class WaylandWallpaperEnginePreferences extends ExtensionPreferen
                 scalingCombo.setValue(cfg.scaling ?? DEFAULT_SETTINGS.scaling);
                 fpsRow.value = Number(cfg.fps ?? DEFAULT_SETTINGS.fps);
                 pauseCombo.setValue(cfg.pause ?? DEFAULT_SETTINGS.pause);
+                overrideWallpaperSwitch.setValue(Boolean(cfg.override_wallpaper ?? DEFAULT_SETTINGS.override_wallpaper));
                 gpuCombo.setValue(cfg.gpu ?? DEFAULT_SETTINGS.gpu);
                 videoPlayerCombo.setValue(cfg.video_player ?? DEFAULT_SETTINGS.video_player);
 
