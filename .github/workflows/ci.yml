@@ -45,4 +45,18 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/shexli"
           # tree-sitter 0.26 segfaults inside shexli 0.2.1
           "$RUNNER_TEMP/shexli/bin/pip" install -q shexli "tree-sitter<0.26"
-          "$RUNNER_TEMP/shexli/bin/shexli" "$PWD/dist/wayland-wallpaperengine@bhuwanjoshi-01.github.io.shell-extension.zip"
+          zip="$PWD/dist/wayland-wallpaperengine@bhuwanjoshi-01.github.io.shell-extension.zip"
+          "$RUNNER_TEMP/shexli/bin/shexli" "$zip"
+          # shexli exits 0 even with findings: fail on them here. Shexli 0.2.1
+          # rejects every shell-version above 50 as "implausible", but GNOME 51
+          # is released, so that one finding is skipped while 51 is the newest.
+          "$RUNNER_TEMP/shexli/bin/shexli" --format json "$zip" | python3 -c '
+          import json, sys
+          findings = [f for f in json.load(sys.stdin)["findings"]
+                      if not (f["rule_id"] == "EGO-M-004"
+                              and all(v in ("46", "47", "48", "49", "50", "51")
+                                      for v in json.load(open(sys.argv[1]))["shell-version"]))]
+          for f in findings:
+              print(f["rule_id"] + ": " + f["message"])
+          sys.exit(1 if findings else 0)
+          ' extension/wayland-wallpaperengine@bhuwanjoshi-01.github.io/metadata.json
