@@ -18,8 +18,9 @@ const VOLUME_DEBOUNCE_MS = 250;
 const FPS_DEBOUNCE_MS = 400;
 const RELOAD_DEBOUNCE_MS = 150;
 
+// What "Reset Settings to Defaults" writes. It leaves `source` and the
+// wallpaper alone, so the current wallpaper stays.
 const DEFAULT_SETTINGS = {
-    source: 'manual',
     fps: 30,
     silent: false,
     volume: 50,
@@ -649,7 +650,8 @@ export default class WaylandWallpaperEnginePreferences extends ExtensionPreferen
         const applyConfig = (cfg, forceEntries = false) => {
             syncing = true;
             try {
-                followSwitch.setValue((cfg.source ?? DEFAULT_SETTINGS.source) === 'wallpaper-engine');
+                if (cfg.source !== undefined)
+                    followSwitch.setValue(cfg.source === 'wallpaper-engine');
                 scalingCombo.setValue(cfg.scaling ?? DEFAULT_SETTINGS.scaling);
                 fpsRow.value = Number(cfg.fps ?? DEFAULT_SETTINGS.fps);
                 pauseCombo.setValue(cfg.pause ?? DEFAULT_SETTINGS.pause);
