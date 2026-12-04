@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (2026-12-04)
+
+A settings window, and GNOME 51. Thanks to @Auxy6858, who wrote both (#2). Update both parts: run the installer again, since the new `override_wallpaper` setting needs the new `wwe`.
+
+- Settings window: open it from GNOME's Extensions app or from "Settings…" at the bottom of the top bar picker. It covers every option of `wwe config` (scaling, frame rate, pausing, GPU, video player, audio, mouse, renderer backend, engine path and arguments), plus buttons to restart the service, open the config file and reset to defaults. Reset keeps your current wallpaper.
+- New `override_wallpaper` setting (off by default): GNOME's own background and lock screen image become a snapshot of the live wallpaper, so places that show the static image match it. Turning it off, or uninstalling, puts your original image back.
+- GNOME 51 support.
+- Video wallpapers follow the fps setting. A 60 fps video used to make GNOME redraw the background 60 times a second on every monitor.
+- CI fails when the extensions.gnome.org review checker (Shexli) finds a problem. Before, it only printed the findings.
+
 ## 0.3.0 (2026-11-14)
 
 Better support for several monitors. Only the GNOME extension changed: updating it is enough, `wwe` stays the same.

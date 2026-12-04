@@ -16,7 +16,7 @@ The GNOME extension is not running. After the first install you have to **log ou
 gnome-extensions info wayland-wallpaperengine@bhuwanjoshi-01.github.io
 ```
 
-`State` should be `ACTIVE`. If it says `OUT OF DATE`, your GNOME version is not in the supported range (46–50).
+`State` should be `ACTIVE`. If it says `OUT OF DATE`, your GNOME version is not in the supported range (46–51).
 
 ## Nothing changes on the desktop
 

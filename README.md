@@ -57,7 +57,7 @@ cd wayland-wallpaperengine
 ### Requirements
 
 - Linux with a **Wayland** session and **systemd**
-- **GNOME 46–50** (tested on GNOME 50), or a compositor with `wlr-layer-shell` (KDE Plasma 6, Hyprland, Sway, niri, …)
+- **GNOME 46–51** (tested on GNOME 50 and 51), or a compositor with `wlr-layer-shell` (KDE Plasma 6, Hyprland, Sway, niri, …)
 - **Wallpaper Engine** installed through Steam (native or Flatpak Steam; it does not need to run)
 - A GPU with OpenGL 3.3
 
@@ -123,10 +123,12 @@ On GNOME the wallpaper renderer runs as an ordinary, hidden window. The extensio
 | | Status |
 |---|---|
 | GNOME 50, Wayland | ✅ tested: scene, web, video, mouse, audio, pausing |
+| GNOME 51, Wayland | ✅ reported working (Fedora 45) |
 | GNOME 46–49, Wayland | should work (compatibility code included, not yet tested), please report |
 | KDE Plasma 6 / Hyprland / Sway / niri | linux-wallpaperengine on `wlr-layer-shell`, needs testing |
 | Ubuntu / Debian | ✅ tested on Ubuntu 26.04 |
-| Fedora / Arch / openSUSE | package lists included, needs testing |
+| Fedora | ✅ reported working on Fedora 45 |
+| Arch / openSUSE | package lists included, needs testing |
 
 Some wallpapers don't render correctly because linux-wallpaperengine doesn't support every Wallpaper Engine feature yet. See its [issue tracker](https://github.com/Almamu/linux-wallpaperengine/issues). The Wallpaper Engine app itself runs under Proton for browsing and subscribing, but it cannot apply wallpapers there. Use the picker or `wwe` for that.
 
