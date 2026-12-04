@@ -18,15 +18,18 @@ rm -f "$CONFIG/systemd/user/wwe.service"
 systemctl --user daemon-reload
 
 # Restore GNOME's original static wallpaper if override_wallpaper had replaced it
-if [[ -f "$STATE/wwe/wallpaper-backup.json" ]] && command -v python3 >/dev/null && command -v gsettings >/dev/null; then
-    python3 - "$STATE/wwe/wallpaper-backup.json" <<'PY' 2>/dev/null || true
+# (the system gsettings: Miniconda's, if first in PATH, does not change the desktop)
+GSETTINGS=/usr/bin/gsettings
+[[ -x "$GSETTINGS" ]] || GSETTINGS=$(command -v gsettings)
+if [[ -f "$STATE/wwe/wallpaper-backup.json" && -n "$GSETTINGS" ]] && command -v python3 >/dev/null; then
+    python3 - "$STATE/wwe/wallpaper-backup.json" "$GSETTINGS" <<'PY' 2>/dev/null || true
 import json, subprocess, sys
 from pathlib import Path
 p = Path(sys.argv[1])
 data = json.loads(p.read_text())
 for k in ("picture-uri", "picture-uri-dark", "picture-options"):
     if k in data and isinstance(data[k], str):
-        subprocess.run(["gsettings", "set", "org.gnome.desktop.background", k, data[k]],
+        subprocess.run([sys.argv[2], "set", "org.gnome.desktop.background", k, data[k]],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 p.unlink(missing_ok=True)
 PY

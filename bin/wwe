@@ -121,25 +121,35 @@ def _unquote_gvariant(text):
     return s
 
 
+def gsettings_bin():
+    """The system gsettings. Another one earlier in PATH (Miniconda ships one)
+    may not write to the desktop's dconf database, so changes would be lost."""
+    if os.access("/usr/bin/gsettings", os.X_OK):
+        return "/usr/bin/gsettings"
+    return shutil.which("gsettings")
+
+
 def gsettings_get(schema, key):
-    if not shutil.which("gsettings"):
+    gsettings = gsettings_bin()
+    if not gsettings:
         return None
-    r = subprocess.run(["gsettings", "get", schema, key], capture_output=True, text=True)
+    r = subprocess.run([gsettings, "get", schema, key], capture_output=True, text=True)
     if r.returncode != 0:
         return None
     return _unquote_gvariant(r.stdout)
 
 
 def gsettings_set(schema, key, value):
-    if not shutil.which("gsettings"):
+    gsettings = gsettings_bin()
+    if not gsettings:
         return False
-    r = subprocess.run(["gsettings", "set", schema, key, value], capture_output=True, text=True)
+    r = subprocess.run([gsettings, "set", schema, key, value], capture_output=True, text=True)
     return r.returncode == 0
 
 
 def can_override_wallpaper(backend):
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
-    return bool(shutil.which("gsettings")) and (backend == "gnome" or "GNOME" in desktop)
+    return bool(gsettings_bin()) and (backend == "gnome" or "GNOME" in desktop)
 
 
 def is_override_uri(uri):
@@ -218,11 +228,22 @@ def restore_static_wallpaper():
     if WALLPAPER_BACKUP_FILE.exists():
         try:
             backup = json.loads(WALLPAPER_BACKUP_FILE.read_text())
-            for key in ("picture-uri", "picture-uri-dark", "picture-options"):
-                if key in backup and isinstance(backup[key], str):
-                    gsettings_set(GNOME_BG_SCHEMA, key, backup[key])
         except (OSError, json.JSONDecodeError) as e:
             print(f"{APP}: failed to restore static wallpaper ({e})", file=sys.stderr, flush=True)
+            backup = None
+        if backup is not None:
+            restored = True
+            for key in ("picture-uri", "picture-uri-dark", "picture-options"):
+                if key in backup and isinstance(backup[key], str):
+                    restored = (gsettings_set(GNOME_BG_SCHEMA, key, backup[key])
+                                and gsettings_get(GNOME_BG_SCHEMA, key) == backup[key]
+                                and restored)
+            if not restored:
+                # keep the backup and the snapshot the desktop still shows; the
+                # service tries again on its next config change or start
+                print(f"{APP}: could not restore the static wallpaper; will retry",
+                      file=sys.stderr, flush=True)
+                return
         WALLPAPER_BACKUP_FILE.unlink(missing_ok=True)
     cleanup_override_files()
 
