@@ -82,7 +82,7 @@ Logs: `journalctl --user -u wwe -f`
 
 ## Configuration
 
-`~/.config/wwe/config.json`. Change values with `wwe config key=value` or from the picker. Changes apply immediately.
+`~/.config/wwe/config.json`. Change values with `wwe config key=value` or from the picker / extension settings. Changes apply immediately.
 
 | key | default | meaning |
 |---|---|---|
@@ -91,6 +91,7 @@ Logs: `journalctl --user -u wwe -f`
 | `volume` | `50` | 0–100 |
 | `silent` | `false` | mute the wallpaper |
 | `pause` | `focus` | GNOME: `focus` plays while the desktop is focused, and on monitors without windows; `fullscreen` pauses only for fullscreen windows; `never` |
+| `override_wallpaper` | `false` | GNOME: capture a snapshot of the active wallpaper and set it as GNOME's static desktop and lock screen background; restores your original image when turned off |
 | `audio_processing` | `false` | audio visualiser input for wallpapers that react to music. It records what your speakers play, so GNOME shows the microphone indicator meanwhile; off by default. `auto` = only for wallpapers that declare it, `true` = always |
 | `automute` | `false` | also mute while another app plays sound |
 | `disable_mouse` | `false` | no mouse interaction |

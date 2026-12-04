@@ -11,6 +11,8 @@
 //   monitors.js          finds monitors without windows (they keep playing)
 //   input.js             forwards the pointer; audio only on the desktop
 //   picker.js            top bar wallpaper picker
+//   prefs.js             Libadwaita preferences window for all wwe settings
+//   wwe.js               shared wwe CLI runner and config path
 //
 // Technique adapted from the Hanabi extension (GPL-3.0-or-later):
 // https://github.com/jeffshee/gnome-ext-hanabi
@@ -32,7 +34,7 @@ export default class WaylandWallpaperEngine extends Extension {
         this._overrides = new ShellOverrides(backgroundActor => this._clones.attach(backgroundActor));
         this._input = new InputBridge(this._tracker);
         this._pause = new PauseController(this._tracker, paused => this._input.setPaused(paused));
-        this._menu = new WallpaperMenu();
+        this._menu = new WallpaperMenu(() => this.openPreferences());
         Main.panel.addToStatusArea(this.uuid, this._menu);
 
         this._clones.attachExisting();

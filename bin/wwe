@@ -30,6 +30,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 APP = "wwe"
 WE_APPID = "431960"
@@ -40,6 +41,11 @@ VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".gif"}
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP
 CONFIG_FILE = CONFIG_DIR / "config.json"
+CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / APP
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / APP
+WALLPAPER_BACKUP_FILE = STATE_DIR / "wallpaper-backup.json"
+OVERRIDE_PREFIX = "override-"
+GNOME_BG_SCHEMA = "org.gnome.desktop.background"
 
 # control sockets the GNOME extension talks to (pointer, mute)
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / APP
@@ -56,6 +62,7 @@ DEFAULT_CONFIG = {
     "automute": False,         # also mute while other apps play audio
     "audio_processing": False,  # false | auto (only audio-responsive wallpapers) | true
     "pause": "focus",          # GNOME: focus (play only on the desktop) | fullscreen | never
+    "override_wallpaper": False,  # GNOME: set static desktop/lockscreen image to a snapshot
     "scaling": "fill",         # fill | fit | stretch | default
     "gpu": "igpu",             # igpu | dgpu (NVIDIA PRIME offload)
     "backend": "auto",         # auto | gnome | layer-shell
@@ -93,6 +100,157 @@ def save_config(cfg):
 def die(msg, code=1):
     print(f"{APP}: {msg}", file=sys.stderr)
     sys.exit(code)
+
+
+# ---------------------------------------------------------------------------
+# static wallpaper override (GNOME org.gnome.desktop.background)
+# ---------------------------------------------------------------------------
+
+def _unquote_gvariant(text):
+    s = text.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        out, i = [], 1
+        while i < len(s) - 1:
+            if s[i] == "\\" and i + 1 < len(s) - 1:
+                out.append(s[i + 1])
+                i += 2
+            else:
+                out.append(s[i])
+                i += 1
+        return "".join(out)
+    return s
+
+
+def gsettings_get(schema, key):
+    if not shutil.which("gsettings"):
+        return None
+    r = subprocess.run(["gsettings", "get", schema, key], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    return _unquote_gvariant(r.stdout)
+
+
+def gsettings_set(schema, key, value):
+    if not shutil.which("gsettings"):
+        return False
+    r = subprocess.run(["gsettings", "set", schema, key, value], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def can_override_wallpaper(backend):
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
+    return bool(shutil.which("gsettings")) and (backend == "gnome" or "GNOME" in desktop)
+
+
+def is_override_uri(uri):
+    if not uri or not uri.startswith("file://"):
+        return False
+    try:
+        p = Path(unquote(urlparse(uri).path)).resolve()
+        return p.parent == CACHE_DIR.resolve() and p.name.startswith(OVERRIDE_PREFIX)
+    except OSError:
+        return False
+
+
+def png_complete(path):
+    """True when path is a complete PNG file (header + trailing IEND chunk)."""
+    try:
+        size = path.stat().st_size
+        if size < 33:
+            return False
+        with path.open("rb") as f:
+            header = f.read(8)
+            f.seek(size - 8)
+            trailer = f.read(8)
+        return header == b"\x89PNG\r\n\x1a\n" and trailer == b"IEND\xaeB\x60\x82"
+    except OSError:
+        return False
+
+
+def cleanup_override_files(keep=None):
+    if not CACHE_DIR.is_dir():
+        return
+    keep_resolved = keep.resolve() if keep else None
+    for f in CACHE_DIR.glob(f"{OVERRIDE_PREFIX}*.png"):
+        try:
+            if keep_resolved is None or f.resolve() != keep_resolved:
+                f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def backup_static_wallpaper():
+    if WALLPAPER_BACKUP_FILE.exists():
+        return
+    uri = gsettings_get(GNOME_BG_SCHEMA, "picture-uri")
+    uri_dark = gsettings_get(GNOME_BG_SCHEMA, "picture-uri-dark")
+    options = gsettings_get(GNOME_BG_SCHEMA, "picture-options")
+    if uri is None and uri_dark is None:
+        return
+    if is_override_uri(uri) or is_override_uri(uri_dark):
+        return
+    backup = {}
+    if uri is not None:
+        backup["picture-uri"] = uri
+    if uri_dark is not None:
+        backup["picture-uri-dark"] = uri_dark
+    if options is not None:
+        backup["picture-options"] = options
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = WALLPAPER_BACKUP_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(backup, indent=2) + "\n")
+    tmp.replace(WALLPAPER_BACKUP_FILE)
+
+
+def apply_static_wallpaper(image_path):
+    backup_static_wallpaper()
+    uri = image_path.resolve().as_uri()
+    ok = gsettings_set(GNOME_BG_SCHEMA, "picture-uri", uri)
+    gsettings_set(GNOME_BG_SCHEMA, "picture-uri-dark", uri)
+    if gsettings_get(GNOME_BG_SCHEMA, "picture-options") == "none":
+        gsettings_set(GNOME_BG_SCHEMA, "picture-options", "zoom")
+    if ok:
+        cleanup_override_files(keep=image_path)
+    return ok
+
+
+def restore_static_wallpaper():
+    if WALLPAPER_BACKUP_FILE.exists():
+        try:
+            backup = json.loads(WALLPAPER_BACKUP_FILE.read_text())
+            for key in ("picture-uri", "picture-uri-dark", "picture-options"):
+                if key in backup and isinstance(backup[key], str):
+                    gsettings_set(GNOME_BG_SCHEMA, key, backup[key])
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"{APP}: failed to restore static wallpaper ({e})", file=sys.stderr, flush=True)
+        WALLPAPER_BACKUP_FILE.unlink(missing_ok=True)
+    cleanup_override_files()
+
+
+def mpv_screenshot(path):
+    """Ask a running mpv instance to write the current video frame to path."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(1.0)
+            s.connect(str(MPV_SOCKET))
+            req = {"command": ["screenshot-to-file", str(path), "video"], "request_id": 1}
+            s.sendall(json.dumps(req).encode() + b"\n")
+            buf = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    return False
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        msg = json.loads(line.decode(errors="replace"))
+                    except json.JSONDecodeError:
+                        continue
+                    if msg.get("request_id") == 1:
+                        return msg.get("error") == "success" and png_complete(path)
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -632,6 +790,8 @@ class Supervisor:
     (wwe config or Wallpaper Engine's config.json)."""
 
     POLL_SECONDS = 1.0
+    SCREENSHOT_POLL_SECONDS = 0.2
+    SCREENSHOT_TIMEOUT = 15.0
     MAX_CRASHES = 3          # within CRASH_WINDOW: then wait for a new selection
     CRASH_WINDOW = 60
 
@@ -643,28 +803,64 @@ class Supervisor:
         self.crashes = []
         self.stopping = False
         self.control = None
+        self.override_wallpaper = False
+        self.paused_pid = None
+        self.deferred_pause_pid = None
+        self.pending_screenshot = None
 
     def watched_mtimes(self):
         files = [CONFIG_FILE, we_config_file()]
         return tuple(f.stat().st_mtime if f and f.exists() else 0 for f in files)
 
-    def desired(self):
-        cfg = load_config()
+    def desired(self, cfg=None):
+        cfg = dict(cfg) if cfg is not None else load_config()
         if self.override:
             cfg["source"], cfg["wallpaper"] = "manual", self.override
         item, props, origin = current_selection(cfg)
         argv, env = build_command(cfg, item, self.backend, props)
-        return argv, env, item, origin
+        return argv, env, item, origin, cfg
 
-    def start(self, argv, env, item, origin):
+    def _new_screenshot_path(self):
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        return CACHE_DIR / f"{OVERRIDE_PREFIX}{time.time_ns()}.png"
+
+    def start(self, argv, env, item, origin, cfg):
+        self.paused_pid = None
+        self.deferred_pause_pid = None
+        self.pending_screenshot = None
+
+        launch_argv = list(argv)
+        if cfg.get("override_wallpaper") and can_override_wallpaper(self.backend):
+            shot_path = self._new_screenshot_path()
+            if Path(launch_argv[0]).name == "mpv":
+                self.pending_screenshot = {
+                    "path": shot_path,
+                    "mode": "mpv",
+                    "deadline": time.monotonic() + self.SCREENSHOT_TIMEOUT,
+                }
+            elif "--screenshot" not in launch_argv:
+                fps = max(1, int(cfg.get("fps", 30)))
+                delay = max(15, min(60, fps * 2)) if item.get("type") == "web" else 10
+                launch_argv[1:1] = ["--screenshot", str(shot_path), "--screenshot-delay", str(delay)]
+                self.pending_screenshot = {
+                    "path": shot_path,
+                    "mode": "engine",
+                    "deadline": time.monotonic() + self.SCREENSHOT_TIMEOUT,
+                }
+
         print(f"{APP}: backend={self.backend} source={origin} type={item['type']} "
               f"title={item['title']!r}", flush=True)
-        print(f"{APP}: exec {' '.join(argv)}", flush=True)
+        print(f"{APP}: exec {' '.join(launch_argv)}", flush=True)
         # own process group, so pausing stops the renderer and its helpers
         # (CEF processes of web wallpapers) together
-        self.child = subprocess.Popen(argv, env=env, start_new_session=True)
+        self.child = subprocess.Popen(launch_argv, env=env, start_new_session=True)
 
     def stop_child(self):
+        self.paused_pid = None
+        self.deferred_pause_pid = None
+        if self.pending_screenshot:
+            self.pending_screenshot["path"].unlink(missing_ok=True)
+            self.pending_screenshot = None
         if not self.child or self.child.poll() is not None:
             self.child = None
             return
@@ -718,9 +914,71 @@ class Supervisor:
         try:
             if os.getpgid(pid) != self.child.pid:
                 return
-            os.killpg(self.child.pid, signal.SIGSTOP if paused else signal.SIGCONT)
+            if paused:
+                if self.pending_screenshot is not None:
+                    # let the renderer finish taking the static snapshot before freezing
+                    self.deferred_pause_pid = pid
+                    return
+                os.killpg(self.child.pid, signal.SIGSTOP)
+                self.paused_pid = pid
+            else:
+                self.deferred_pause_pid = None
+                os.killpg(self.child.pid, signal.SIGCONT)
+                self.paused_pid = None
         except ProcessLookupError:
             pass
+
+    def _finish_screenshot(self):
+        self.pending_screenshot = None
+        if self.deferred_pause_pid is not None:
+            pid = self.deferred_pause_pid
+            self.deferred_pause_pid = None
+            self.pause(pid, True)
+
+    def cancel_screenshot(self):
+        if self.pending_screenshot:
+            self.pending_screenshot["path"].unlink(missing_ok=True)
+            self._finish_screenshot()
+
+    def trigger_mpv_screenshot(self):
+        """Capture a snapshot from an already-running mpv renderer."""
+        shot_path = self._new_screenshot_path()
+        self.pending_screenshot = {
+            "path": shot_path,
+            "mode": "mpv",
+            "deadline": time.monotonic() + self.SCREENSHOT_TIMEOUT,
+        }
+        if self.paused_pid is not None and self.child and self.child.poll() is None:
+            # briefly resume mpv so it can answer the IPC command
+            self.deferred_pause_pid = self.paused_pid
+            self.paused_pid = None
+            try:
+                os.killpg(self.child.pid, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+
+    def poll_screenshot(self):
+        if not self.pending_screenshot:
+            return
+        if not self.child or self.child.poll() is not None:
+            self.pending_screenshot["path"].unlink(missing_ok=True)
+            self.pending_screenshot = None
+            return
+        shot = self.pending_screenshot
+        path = shot["path"]
+        ready = mpv_screenshot(path) if shot["mode"] == "mpv" else png_complete(path)
+        if ready:
+            if apply_static_wallpaper(path):
+                print(f"{APP}: updated static wallpaper ({path.name})", flush=True)
+            else:
+                print(f"{APP}: failed to apply static wallpaper via gsettings", file=sys.stderr, flush=True)
+                path.unlink(missing_ok=True)
+            self._finish_screenshot()
+            return
+        if time.monotonic() >= shot["deadline"]:
+            print(f"{APP}: timed out capturing static wallpaper snapshot", file=sys.stderr, flush=True)
+            path.unlink(missing_ok=True)
+            self._finish_screenshot()
 
     def wait(self, seconds):
         """Sleeps, handling extension messages as they arrive."""
@@ -772,11 +1030,22 @@ class Supervisor:
                 current = self.watched_mtimes()
                 if current != mtimes:
                     mtimes = current
+                    cfg = load_config()
+                    want_override = bool(cfg.get("override_wallpaper"))
+                    override_turned_on = want_override and not self.override_wallpaper
+                    override_turned_off = not want_override and self.override_wallpaper
+                    self.override_wallpaper = want_override
+
+                    if override_turned_off or (not want_override and WALLPAPER_BACKUP_FILE.exists()):
+                        self.cancel_screenshot()
+                        restore_static_wallpaper()
+
                     try:
-                        argv, env, item, origin = self.desired()
+                        argv, env, item, origin, resolved_cfg = self.desired(cfg)
                     except SystemExit:
                         argv = None  # nothing selected / not found; keep what is running
                     if (argv and argv != self.key and self.child and self.key
+                            and not override_turned_on
                             and self.without_volume(argv) == self.without_volume(self.key)
                             and self.set_live_volume()):
                         self.key = argv
@@ -784,22 +1053,36 @@ class Supervisor:
                         self.stop_child()
                         self.key = argv
                         self.crashes = []
-                        self.start(argv, env, item, origin)
+                        self.start(argv, env, item, origin, resolved_cfg)
+                    elif argv and override_turned_on and self.child and can_override_wallpaper(self.backend):
+                        if Path(self.key[0]).name == "mpv":
+                            self.trigger_mpv_screenshot()
+                        else:
+                            self.stop_child()
+                            self.crashes = []
+                            self.start(argv, env, item, origin, resolved_cfg)
+
+                self.poll_screenshot()
 
                 if self.child and self.child.poll() is not None:
                     code = self.child.returncode
                     self.child = None
+                    self.paused_pid = None
+                    self.deferred_pause_pid = None
+                    if self.pending_screenshot:
+                        self.pending_screenshot["path"].unlink(missing_ok=True)
+                        self.pending_screenshot = None
                     now = time.monotonic()
                     self.crashes = [t for t in self.crashes if now - t < self.CRASH_WINDOW] + [now]
                     if len(self.crashes) <= self.MAX_CRASHES:
                         print(f"{APP}: renderer exited ({code}), restarting", file=sys.stderr, flush=True)
-                        argv, env, item, origin = self.desired()
+                        argv, env, item, origin, resolved_cfg = self.desired()
                         self.key = argv
-                        self.start(argv, env, item, origin)
+                        self.start(argv, env, item, origin, resolved_cfg)
                     else:
                         print(f"{APP}: renderer keeps crashing; waiting for another wallpaper",
                               file=sys.stderr, flush=True)
-                self.wait(self.POLL_SECONDS)
+                self.wait(self.SCREENSHOT_POLL_SECONDS if self.pending_screenshot else self.POLL_SECONDS)
         finally:
             self.stop_child()
             self.close_control()
@@ -840,6 +1123,7 @@ def cmd_state(_args):
         origin, current = None, {"current_id": None, "current_title": None, "current_type": None}
     print(json.dumps({"source": cfg.get("source"), "origin": origin, "volume": cfg.get("volume"),
                       "silent": cfg.get("silent"), "fps": cfg.get("fps"), "pause": cfg.get("pause"),
+                      "override_wallpaper": cfg.get("override_wallpaper"),
                       **current}))
 
 
@@ -848,6 +1132,7 @@ def cmd_config(args):
     if not args.pairs:
         print(json.dumps(cfg, indent=2))
         return
+    prev_override = bool(cfg.get("override_wallpaper"))
     for pair in args.pairs:
         key, sep, raw = pair.partition("=")
         if not sep or key not in DEFAULT_CONFIG:
@@ -857,6 +1142,8 @@ def cmd_config(args):
         except json.JSONDecodeError:
             cfg[key] = raw
     save_config(cfg)
+    if prev_override and not cfg.get("override_wallpaper"):
+        restore_static_wallpaper()
 
 
 def cmd_status(_args):
@@ -895,6 +1182,9 @@ def cmd_doctor(_args):
     print(f"       source  : {cfg.get('source')}")
     print(f"       config  : {CONFIG_FILE}")
     print(f"       manual  : {cfg.get('wallpaper')}")
+    if cfg.get("override_wallpaper") or WALLPAPER_BACKUP_FILE.exists():
+        print(f"       override: {'on' if cfg.get('override_wallpaper') else 'off'} "
+              f"(backup {'present' if WALLPAPER_BACKUP_FILE.exists() else 'none'})")
 
 
 def main():
