@@ -537,7 +537,13 @@ def drm_outputs():
 def gnome_extension_state():
     if not shutil.which("gnome-extensions"):
         return "unknown"
-    r = subprocess.run(["gnome-extensions", "info", EXTENSION_UUID], capture_output=True, text=True)
+    # Ensure the "State:" label is not translated by the user's locale.
+    r = subprocess.run(
+        ["gnome-extensions", "info", EXTENSION_UUID],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "LC_ALL": "C"},
+    )
     if r.returncode != 0:
         return "not-installed"
     m = re.search(r"State:\s*(\S+)", r.stdout)
