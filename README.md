@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/BhuwanJoshi-01/wayland-wallpapereng
 - **Mouse interaction.** Parallax and cursor effects follow your pointer, and clicks on the desktop reach interactive wallpapers. Clicks on windows never do.
 - **Sound on the desktop only.** The wallpaper's audio plays while the desktop is focused and is muted when an app is focused. Click the desktop to hear it again.
 - **Pauses when you are not looking.** When an app is focused, the overview is open, the screen is locked or a game is fullscreen, the renderer is frozen (0 % CPU). Measured on an Intel iGPU: 13 % → 0 % renderer CPU, 22 % → 3 % GNOME Shell CPU, 71 % → 7 % GPU.
-- **Multiple monitors.** While you work on one monitor, a monitor with no windows on it keeps playing the wallpaper, muted. Click its desktop and the sound comes back.
+- **Multiple monitors.** While you work on one monitor, a monitor with no windows on it keeps playing the wallpaper, muted. Click its desktop and the sound comes back. On GNOME, each monitor can have its own wallpaper.
 - **Wallpaper picker** in the top bar: thumbnails of everything you subscribed to, search, volume, random, and a link to the Steam Workshop.
 - **The `wwe` command** for everything else: list, set, random, wallpaper properties, settings, diagnostics.
 - **Wallpaper properties** (colours, toggles, sliders) can be set per wallpaper.
@@ -71,6 +71,7 @@ wwe set 3652531378               # apply a workshop item by id
 wwe set ~/Videos/rain.mp4        # or any video file
 wwe random --type scene
 wwe pick                         # choose in a dialog
+wwe monitor HDMI-1 3652531378    # GNOME: another wallpaper on one monitor (main = the main one again)
 wwe properties                   # settings the current wallpaper offers
 wwe set 3730181927 -p schemecolor="0.2 0.4 1"
 wwe config volume=70 fps=24      # change settings (applied live)
@@ -100,6 +101,7 @@ Logs: `journalctl --user -u wwe -f`
 | `source` | `wallpaper-engine` | `wallpaper-engine` follows a selection saved by the Wallpaper Engine app if there is one, else the `wwe set` wallpaper; `manual` always uses the `wwe set` wallpaper |
 | `video_player` | `auto` | `mpv` or `engine` for video wallpapers |
 | `backend` | `auto` | force `gnome` or `layer-shell` |
+| `monitors` | `{}` | GNOME: monitors with their own wallpaper, `{"HDMI-1": "<id>"}`. Set with `wwe monitor` or the picker. Every monitor then has its own renderer, which costs memory and GPU time for each |
 | `properties` | `{}` | wallpaper property overrides |
 | `extra_args` | `[]` | extra linux-wallpaperengine arguments |
 

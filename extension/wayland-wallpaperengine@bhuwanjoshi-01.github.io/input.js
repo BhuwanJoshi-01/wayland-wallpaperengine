@@ -17,7 +17,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {DatagramSender, runtimePath} from './control-socket.js';
-import {ENGINE_APP_ID, VIDEO_APP_ID, desktopActive, isDesktopWindow} from './renderer.js';
+import {ENGINE_APP_ID, VIDEO_APP_ID, desktopActive, isDesktopWindow, rendererAppId, rendererMonitor} from './renderer.js';
 
 const POINTER_POLL_MS = 16;
 // a renderer binds its socket during startup: repeat the mute state for a
@@ -107,8 +107,12 @@ export class InputBridge {
         this.update();
     }
 
+    // The renderer that listens on engine.sock. With one renderer per monitor
+    // that is the primary monitor's; the others have no input and no sound.
     _engineWindow() {
-        return this._tracker.windows.find(win => win.get_wm_class() === ENGINE_APP_ID) ?? null;
+        const primary = global.display.get_primary_monitor();
+        return this._tracker.windows.find(win => rendererAppId(win) === ENGINE_APP_ID &&
+            [null, primary].includes(rendererMonitor(win))) ?? null;
     }
 
     _startPolling() {
@@ -214,7 +218,7 @@ export class InputBridge {
         this._muted = muted;
 
         for (const win of this._tracker.windows) {
-            const appId = win.get_wm_class();
+            const appId = rendererAppId(win);
             if (appId === ENGINE_APP_ID)
                 this._engine.send(`M ${muted ? 1 : 0}`);
             else if (appId === VIDEO_APP_ID)

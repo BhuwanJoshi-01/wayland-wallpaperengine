@@ -4,7 +4,7 @@
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 
-import {contentActor, hasContent, isRenderer} from './renderer.js';
+import {contentActor, hasContent, isRenderer, rendererMonitor} from './renderer.js';
 
 // How often to check for a renderer's first frame. There is no time limit: a
 // renderer started on the lock screen draws nothing until the session is unlocked.
@@ -98,6 +98,7 @@ class RendererWindow {
             this._stopContentWait();
             if (!this.win.minimized)
                 this.win.minimize();
+            this._moveToOwnMonitor();
             // Only while minimized: GNOME moves and resizes a normal window
             // whenever the work area changes (panels, lock screen), which makes
             // the wallpaper jump. A fullscreen window always covers its monitor,
@@ -124,6 +125,16 @@ class RendererWindow {
             this._hide();
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // Mutter places a window when it is first shown, so this is repeated then.
+    _moveToOwnMonitor() {
+        const monitor = rendererMonitor(this.win);
+        if (monitor === null || monitor < 0 || this.win.get_monitor() === monitor)
+            return;
+        if (this.win.is_fullscreen())
+            this.win.unmake_fullscreen();
+        this.win.move_to_monitor(monitor);
     }
 
     _stopContentWait() {
@@ -168,7 +179,7 @@ export class RendererTracker {
     // The renderer shown on a monitor: that monitor's own renderer, else any.
     windowFor(monitor) {
         const withActor = this.windows.filter(win => win.get_compositor_private());
-        return withActor.find(w => w.get_monitor() === monitor) ?? withActor[0] ?? null;
+        return withActor.find(w => (rendererMonitor(w) ?? w.get_monitor()) === monitor) ?? withActor[0] ?? null;
     }
 
     // The surface to show on a monitor.
@@ -203,11 +214,13 @@ export class RendererTracker {
     }
 
     _manage(win) {
-        // each renderer gets its own monitor, in launch order (one renderer per monitor)
+        // each renderer gets its own monitor: the one wwe started it for, or
+        // else the first free one
         const claimed = new Set(this.windows.map(w => w.get_monitor()));
         const free = [...Array(global.display.get_n_monitors()).keys()].find(i => !claimed.has(i));
-        if (free !== undefined && win.get_monitor() !== free)
-            win.move_to_monitor(free);
+        const monitor = rendererMonitor(win) ?? free ?? -1;
+        if (monitor >= 0 && win.get_monitor() !== monitor)
+            win.move_to_monitor(monitor);
 
         this._renderers.set(win, new RendererWindow(win, {
             onChanged: () => this._onChanged(),

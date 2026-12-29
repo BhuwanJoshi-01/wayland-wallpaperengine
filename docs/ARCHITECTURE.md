@@ -99,6 +99,6 @@ otherwise                                                      -> layer-shell
 
 ## Known limitations
 
-- Multi-monitor on GNOME: one renderer is cloned onto every monitor. The extension already assigns renderers to monitors in launch order, so one renderer per monitor only needs `wwe run` to start several.
+- Multi-monitor on GNOME: one renderer is cloned onto every monitor. When the `monitors` setting gives a monitor its own wallpaper, `wwe run` (`MonitorSupervisor`) starts one renderer per monitor instead. The connector is part of each renderer's app_id (`linux-wallpaperengine@HDMI-1`, `wwe-video@HDMI-1`; patch `0001` reads it from `WWE_APP_ID`), and the extension puts the window on that monitor. Only the primary monitor's renderer uses `engine.sock` / `mpv.sock`, so only it has mouse interaction and sound. `override_wallpaper` is not applied in this mode.
 - The Wallpaper Engine app under Proton cannot apply wallpapers (its renderer has no Windows desktop to draw on), so it never saves a selection. The picker and `wwe` are the way to choose.
 - Monitor hot-plug or resolution changes need `wwe restart`.
