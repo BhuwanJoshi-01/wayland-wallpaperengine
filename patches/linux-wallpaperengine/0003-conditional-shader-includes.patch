@@ -1,0 +1,105 @@
+diff --git a/src/WallpaperEngine/Render/Shaders/ShaderUnit.cpp b/src/WallpaperEngine/Render/Shaders/ShaderUnit.cpp
+index fcc03fc..4a24350 100644
+--- a/src/WallpaperEngine/Render/Shaders/ShaderUnit.cpp
++++ b/src/WallpaperEngine/Render/Shaders/ShaderUnit.cpp
+@@ -1,11 +1,13 @@
+ #include "ShaderUnit.h"
+ 
+ #include "WallpaperEngine/Logging/Log.h"
++#include <algorithm>
+ #include <exception>
+ #include <regex>
+ #include <stack>
+ #include <string>
+ #include <utility>
++#include <vector>
+ 
+ #include "GLSLContext.h"
+ #include "WallpaperEngine/Assets/AssetLoadException.h"
+@@ -133,6 +135,71 @@ void ShaderUnit::preprocessVariables () {
+     }
+ }
+ 
++namespace {
++/**
++ * The preprocessor condition that applies at the given position of the source, empty if there is none.
++ * Included files are moved away from their #include, so they have to take its condition with them.
++ */
++std::string enclosingCondition (const std::string& source, const size_t position) {
++    struct Block {
++	// true if one of the previous branches was taken
++	std::string previous;
++	std::string current;
++    };
++    std::vector<Block> blocks;
++    size_t start = 0;
++
++    while (start < position) {
++	const size_t end = std::min (source.find ('\n', start), source.length ());
++	std::string line = source.substr (start, end - start);
++	start = end + 1;
++
++	line = line.substr (0, line.find ("//"));
++
++	const size_t hash = line.find_first_not_of (" \t\r");
++
++	if (hash == std::string::npos || line[hash] != '#') {
++	    continue;
++	}
++
++	const size_t nameStart = line.find_first_not_of (" \t", hash + 1);
++
++	if (nameStart == std::string::npos) {
++	    continue;
++	}
++
++	const size_t nameEnd = std::min (line.find_first_not_of ("abcdefghijklmnopqrstuvwxyz", nameStart), line.length ());
++	const std::string name = line.substr (nameStart, nameEnd - nameStart);
++	const size_t last = line.find_last_not_of (" \t\r");
++	const std::string value = last >= nameEnd ? line.substr (nameEnd, last + 1 - nameEnd) : "";
++
++	if (name == "if") {
++	    blocks.push_back ({ "", "(" + value + ")" });
++	} else if (name == "ifdef") {
++	    blocks.push_back ({ "", "defined (" + value + ")" });
++	} else if (name == "ifndef") {
++	    blocks.push_back ({ "", "!defined (" + value + ")" });
++	} else if (blocks.empty ()) {
++	    continue;
++	} else if (name == "elif" || name == "else") {
++	    Block& block = blocks.back ();
++	    block.previous += (block.previous.empty () ? "" : " || ") + block.current;
++	    block.current = "!(" + block.previous + ")" + (name == "elif" ? " && (" + value + ")" : "");
++	} else if (name == "endif") {
++	    blocks.pop_back ();
++	}
++    }
++
++    std::string condition;
++
++    for (const auto& block : blocks) {
++	condition += (condition.empty () ? "(" : " && (") + block.current + ")";
++    }
++
++    return condition;
++}
++} // namespace
++
+ void ShaderUnit::preprocessIncludes () {
+     size_t start = 0, end = 0;
+     // prepare the include content
+@@ -164,7 +231,13 @@ void ShaderUnit::preprocessIncludes () {
+ 	// replace the first two letters with a comment so the filelength doesn't change
+ 	this->m_preprocessed = this->m_preprocessed.replace (start, 2, "//");
+ 
+-	this->m_includes += content;
++	const std::string condition = enclosingCondition (this->m_preprocessed, start);
++
++	if (condition.empty ()) {
++	    this->m_includes += content;
++	} else {
++	    this->m_includes += "#if " + condition + "\n" + content + "#endif\n";
++	}
+ 
+ 	// go to the end of the line
+ 	end = start;
