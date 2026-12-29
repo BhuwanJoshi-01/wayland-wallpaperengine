@@ -149,7 +149,7 @@ Bug reports, testing on other distributions and desktops (there is a [test repor
 
 ## Credits
 
-- [Almamu/linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine): the Wallpaper Engine renderer (GPL-3.0). This project builds it with two small patches in [`patches/`](patches/linux-wallpaperengine).
+- [Almamu/linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine): the Wallpaper Engine renderer (GPL-3.0). This project builds it with a few small patches in [`patches/`](patches/linux-wallpaperengine).
 - [jeffshee/gnome-ext-hanabi](https://github.com/jeffshee/gnome-ext-hanabi): the window-as-wallpaper technique for GNOME (GPL-3.0).
 - [mpv](https://mpv.io) for video playback.
 
