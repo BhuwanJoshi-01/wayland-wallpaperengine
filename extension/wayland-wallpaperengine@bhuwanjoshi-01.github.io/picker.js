@@ -51,10 +51,20 @@ class WallpaperMenu extends PanelMenu.Button {
         this._volumeTimeoutId = 0;
         this._syncingUi = false;
         this._cancellable = new Gio.Cancellable();
+        // connector of the monitor to choose for; null: the main wallpaper
+        this._target = null;
 
         this._header = new PopupMenu.PopupMenuItem('', {reactive: false, style_class: 'wwe-header'});
         this._header.label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this.menu.addMenuItem(this._header);
+
+        // only with several monitors: "Main wallpaper", then one button for each
+        // monitor except the primary one, which always shows the main wallpaper
+        this._monitorItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        this._monitorRow = new St.BoxLayout({style_class: 'wwe-monitors', x_expand: true});
+        this._monitorItem.add_child(this._monitorRow);
+        this._monitorItem.visible = false;
+        this.menu.addMenuItem(this._monitorItem);
 
         const searchItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         this._search = new St.Entry({
@@ -189,7 +199,46 @@ class WallpaperMenu extends PanelMenu.Button {
         this._syncingUi = false;
         this._updateVolumeIcon();
 
+        this._fillMonitors();
         this._fillGrid();
+    }
+
+    _targetMonitor() {
+        return (this._state.monitors ?? []).find(m => m.connector === this._target) ?? null;
+    }
+
+    _fillMonitors() {
+        const others = (this._state.monitors ?? []).filter(m => !m.primary);
+        if (!this._targetMonitor())
+            this._target = null;
+        this._monitorItem.visible = others.length > 0;
+        this._monitorRow.destroy_all_children();
+
+        const add = (label, checked, onClicked) => {
+            const button = new St.Button({
+                label,
+                style_class: 'button wwe-monitor',
+                can_focus: true,
+                toggle_mode: true,
+                checked,
+            });
+            button.connect('clicked', onClicked);
+            this._monitorRow.add_child(button);
+        };
+        const select = connector => {
+            this._target = connector;
+            this._fillMonitors();
+            this._fillGrid();
+        };
+
+        add('Main wallpaper', this._target === null, () => select(null));
+        for (const {connector, wallpaper} of others)
+            add(wallpaper ? `${connector} •` : connector, this._target === connector, () => select(connector));
+        if (this._targetMonitor()?.wallpaper) {
+            add('Same as main', false, () => {
+                this._run(['monitor', this._target, 'main']).then(() => this._refresh());
+            });
+        }
     }
 
     _fillGrid() {
@@ -217,7 +266,7 @@ class WallpaperMenu extends PanelMenu.Button {
     }
 
     _makeTile(item) {
-        const current = item.id === this._state.current_id;
+        const current = item.id === (this._targetMonitor()?.wallpaper ?? this._state.current_id);
         const box = new St.BoxLayout({...VERTICAL});
 
         const thumb = new St.Widget({
@@ -254,7 +303,7 @@ class WallpaperMenu extends PanelMenu.Button {
         });
         button.connect('clicked', () => {
             this.menu.close();
-            this._run(['set', item.id]);
+            this._run(this._target ? ['monitor', this._target, item.id] : ['set', item.id]);
         });
         return button;
     }

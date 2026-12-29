@@ -19,10 +19,22 @@ export function isRenderer(win) {
         win = win.meta_window;
     if (!(win instanceof Meta.Window))
         return false;
-    const appId = win.get_wm_class();
-    if (appId)
-        return appId === ENGINE_APP_ID || appId === VIDEO_APP_ID;
+    if (win.get_wm_class())
+        return [ENGINE_APP_ID, VIDEO_APP_ID].includes(rendererAppId(win));
     return win.get_title() === ENGINE_FALLBACK_TITLE;
+}
+
+// With one renderer per monitor, wwe appends the monitor's connector to the
+// app_id: "linux-wallpaperengine@HDMI-1".
+export function rendererAppId(win) {
+    return (win.get_wm_class() ?? '').split('@')[0];
+}
+
+// The index of the monitor a renderer was started for, -1 if that monitor is
+// gone, or null for a renderer that is not tied to one.
+export function rendererMonitor(win) {
+    const [, connector] = (win.get_wm_class() ?? '').split('@');
+    return connector ? global.backend.get_monitor_manager().get_monitor_for_connector(connector) : null;
 }
 
 // A DESKTOP-type window, or the window of the Desktop Icons (DING)

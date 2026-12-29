@@ -34,6 +34,7 @@ from urllib.parse import unquote, urlparse
 
 APP = "wwe"
 WE_APPID = "431960"
+ENGINE_APP_ID = "linux-wallpaperengine"
 VIDEO_APP_ID = "wwe-video"
 EXTENSION_UUID = "wayland-wallpaperengine@bhuwanjoshi-01.github.io"
 SERVICE = "wwe.service"
@@ -69,6 +70,7 @@ DEFAULT_CONFIG = {
     "video_player": "auto",    # auto | mpv | engine
     "disable_mouse": False,
     "properties": {},          # wallpaper property overrides, name -> value
+    "monitors": {},            # GNOME: connector -> wallpaper, for monitors with their own one
     "engine": None,            # path to linux-wallpaperengine (auto-detected)
     "extra_args": [],          # appended to the linux-wallpaperengine command line
 }
@@ -568,6 +570,10 @@ def gpu_env(cfg, env):
     return env
 
 
+def socket_for(path, suffix):
+    return path.with_name(f"{path.stem}-{suffix}{path.suffix}") if suffix else path
+
+
 def volume_percent(cfg):
     return 0 if cfg.get("silent") else max(0, min(100, int(cfg.get("volume", 50))))
 
@@ -605,13 +611,20 @@ def engine_common_args(cfg, properties, item):
     return args
 
 
-def build_command(cfg, item, backend, properties):
-    """Return (argv, env) for the renderer."""
+def build_command(cfg, item, backend, properties, own_mon=None):
+    """Return (argv, env) for the renderer. own_mon: the monitor to render for,
+    if every monitor has its own renderer. All but the primary monitor's are
+    silent then and have control sockets of their own."""
+    suffix = own_mon["connector"] if own_mon and not own_mon["primary"] else ""
+    # the extension takes the monitor from the app_id
+    app_id_suffix = f"@{own_mon['connector']}" if own_mon else ""
+    if suffix:
+        cfg = {**cfg, "silent": True, "audio_processing": False}
     env = gpu_env(cfg, dict(os.environ))
     scaling = cfg.get("scaling", "fill")
 
     if backend == "gnome":
-        mons = gnome_monitors()
+        mons = [own_mon] if own_mon else gnome_monitors()
         mon = mons[0] if mons else {"width": 1920, "height": 1080}
         w, h = mon["width"], mon["height"]
 
@@ -619,14 +632,16 @@ def build_command(cfg, item, backend, properties):
             and shutil.which("mpv") and item.get("video")
         if use_mpv:
             argv = ["mpv",
-                    f"--wayland-app-id={VIDEO_APP_ID}", f"--title={VIDEO_APP_ID}",
+                    f"--wayland-app-id={VIDEO_APP_ID}{app_id_suffix}", f"--title={VIDEO_APP_ID}",
                     "--force-window=immediate", f"--geometry={w}x{h}", "--auto-window-resize=no",
                     "--no-border", "--keepaspect-window=no",
                     "--loop-file=inf", "--no-osc", "--osd-level=0", "--no-input-default-bindings",
                     "--input-vo-keyboard=no", "--cursor-autohide=no", "--really-quiet",
                     "--hwdec=auto-safe", "--stop-screensaver=no",
                     # the extension mutes us while the desktop is not focused
-                    f"--input-ipc-server={MPV_SOCKET}"]
+                    f"--input-ipc-server={socket_for(MPV_SOCKET, suffix)}"]
+            if suffix:
+                argv.append("--no-audio")
             # cap video wallpapers to the configured fps too (a 60 fps video otherwise makes GNOME
             # redraw the background 60 times a second on every monitor)
             fps = int(cfg.get("fps") or 0)
@@ -648,7 +663,9 @@ def build_command(cfg, item, backend, properties):
                 "--no-fullscreen-pause"]
         argv += engine_common_args(cfg, properties, item) + list(cfg.get("extra_args") or []) + [str(item["path"])]
         # the hidden window gets no input; the extension sends pointer / mute here
-        env["WWE_CONTROL_SOCKET"] = str(ENGINE_SOCKET)
+        env["WWE_CONTROL_SOCKET"] = str(socket_for(ENGINE_SOCKET, suffix))
+        if own_mon:
+            env["WWE_APP_ID"] = f"{ENGINE_APP_ID}{app_id_suffix}"
         return argv, env
 
     # layer-shell (KDE, wlroots) and X11: linux-wallpaperengine draws on the background itself
@@ -803,7 +820,8 @@ def cmd_run(args):
         print(f"{APP}: warning: GNOME extension {EXTENSION_UUID} is not enabled; "
               "the wallpaper will show up as a normal window", file=sys.stderr, flush=True)
     RUNTIME_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    Supervisor(args.wallpaper, backend).run()
+    per_monitor = backend == "gnome" and not args.wallpaper and cfg.get("monitors")
+    (MonitorSupervisor if per_monitor else Supervisor)(args.wallpaper, backend).run()
 
 
 class Supervisor:
@@ -1041,6 +1059,12 @@ class Supervisor:
             print(f"{APP}: live volume change failed ({e}); restarting renderer", file=sys.stderr, flush=True)
             return False
 
+    def reexec(self):
+        """Start over, to change between one renderer and one per monitor."""
+        self.stop_child()
+        self.close_control()
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
     def run(self):
         signal.signal(signal.SIGTERM, self.on_signal)
         signal.signal(signal.SIGINT, self.on_signal)
@@ -1052,6 +1076,8 @@ class Supervisor:
                 if current != mtimes:
                     mtimes = current
                     cfg = load_config()
+                    if self.backend == "gnome" and not self.override and cfg.get("monitors"):
+                        self.reexec()
                     want_override = bool(cfg.get("override_wallpaper"))
                     override_turned_on = want_override and not self.override_wallpaper
                     override_turned_off = not want_override and self.override_wallpaper
@@ -1109,6 +1135,161 @@ class Supervisor:
             self.close_control()
 
 
+class MonitorSupervisor(Supervisor):
+    """GNOME: one renderer per monitor, when the "monitors" setting gives some of
+    them their own wallpaper. The primary monitor's renderer has the sound and
+    the mouse; the others are silent."""
+
+    def __init__(self, override, backend):
+        super().__init__(override, backend)
+        self.slots = {}  # connector -> {"child", "key", "crashes", "center"}
+
+    def wanted(self, cfg):
+        """connector -> (argv, env, item, monitor)"""
+        own = cfg.get("monitors") or {}
+        out = {}
+        for mon in gnome_monitors():
+            name = mon["connector"]
+            try:
+                if name in own:
+                    item, props = resolve_wallpaper(own[name]), {}
+                else:
+                    item, props, _origin = current_selection(cfg)
+                out[name] = (*build_command(cfg, item, self.backend, props, mon), item, mon)
+            except SystemExit:
+                pass  # not found: keep what is running there
+        return out
+
+    @staticmethod
+    def alive(slot):
+        return slot["child"] is not None and slot["child"].poll() is None
+
+    def stop_slot(self, slot):
+        self.child = slot["child"]
+        self.stop_child()
+        slot["child"] = None
+
+    def stop_all(self):
+        for slot in self.slots.values():
+            self.stop_slot(slot)
+
+    def start_slot(self, name, spec):
+        argv, env, item, mon = spec
+        slot = self.slots.setdefault(name, {"crashes": []})
+        print(f"{APP}: monitor={name} type={item['type']} title={item['title']!r}", flush=True)
+        print(f"{APP}: exec {' '.join(argv)}", flush=True)
+        slot["child"] = subprocess.Popen(argv, env=env, start_new_session=True)
+        slot["key"] = argv
+        # the extension sends the pointer to the primary monitor's renderer only
+        sock = env.get("WWE_CONTROL_SOCKET")
+        slot["center"] = (sock, mon) if sock and not mon["primary"] else None
+        if slot["center"]:
+            Path(sock).unlink(missing_ok=True)
+
+    def center_pointers(self):
+        """Without a pointer, parallax would stay at the top left corner."""
+        for slot in self.slots.values():
+            if slot["center"] and self.alive(slot):
+                sock, mon = slot["center"]
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                        s.setblocking(False)
+                        s.sendto(f"P {mon['width'] // 2} {mon['height'] // 2} 0".encode(), sock)
+                    slot["center"] = None
+                except OSError:
+                    pass  # not listening yet
+
+    def pause(self, pid, paused):
+        for slot in self.slots.values():
+            if not self.alive(slot):
+                continue
+            try:
+                if os.getpgid(pid) == slot["child"].pid:
+                    os.killpg(slot["child"].pid, signal.SIGSTOP if paused else signal.SIGCONT)
+                    return
+            except ProcessLookupError:
+                return
+
+    def apply(self, cfg):
+        for name, spec in self.wanted(cfg).items():
+            slot = self.slots.get(name)
+            if slot and slot["key"] == spec[0]:
+                continue
+            if slot:
+                if spec[3]["primary"] and self.alive(slot) \
+                        and self.without_volume(slot["key"]) == self.without_volume(spec[0]):
+                    self.key = slot["key"]
+                    if self.set_live_volume():
+                        slot["key"] = spec[0]
+                        continue
+                self.stop_slot(slot)
+                slot["crashes"] = []
+            self.start_slot(name, spec)
+
+    def check_crashes(self):
+        for name, slot in self.slots.items():
+            if slot["child"] is None or self.alive(slot):
+                continue
+            code, slot["child"] = slot["child"].returncode, None
+            now = time.monotonic()
+            slot["crashes"] = [t for t in slot["crashes"] if now - t < self.CRASH_WINDOW] + [now]
+            spec = self.wanted(load_config()).get(name)
+            if spec and len(slot["crashes"]) <= self.MAX_CRASHES:
+                print(f"{APP}: renderer on {name} exited ({code}), restarting", file=sys.stderr, flush=True)
+                self.start_slot(name, spec)
+            else:
+                print(f"{APP}: renderer on {name} keeps crashing; waiting for another wallpaper",
+                      file=sys.stderr, flush=True)
+
+    def reexec(self):
+        self.stop_all()
+        super().reexec()
+
+    def run(self):
+        signal.signal(signal.SIGTERM, self.on_signal)
+        signal.signal(signal.SIGINT, self.on_signal)
+        self.open_control()
+        mtimes = None
+        try:
+            while not self.stopping:
+                current = self.watched_mtimes()
+                if current != mtimes:
+                    mtimes = current
+                    cfg = load_config()
+                    if not cfg.get("monitors"):
+                        self.reexec()
+                    self.apply(cfg)
+                self.check_crashes()
+                self.center_pointers()
+                self.wait(self.POLL_SECONDS)
+        finally:
+            self.stop_all()
+            self.close_control()
+
+
+def cmd_monitor(args):
+    cfg = load_config()
+    own = dict(cfg.get("monitors") or {})
+    connected = [m["connector"] for m in gnome_monitors()]
+    if args.monitor:
+        if args.monitor not in connected and args.monitor not in own:
+            die(f"no monitor '{args.monitor}' (connected: {', '.join(connected)})")
+        if not args.wallpaper:
+            die("give a wallpaper id, or 'main' to show the main wallpaper there")
+        if args.wallpaper == "main":
+            own.pop(args.monitor, None)
+        else:
+            resolve_wallpaper(args.wallpaper)
+            p = Path(args.wallpaper).expanduser()
+            own[args.monitor] = str(p.resolve()) if p.exists() else str(args.wallpaper)
+        cfg["monitors"] = own
+        save_config(cfg)
+    titles = {i["id"]: i["title"] for i in list_wallpapers()}
+    for name in connected:
+        ref = own.get(name)
+        print(f"{name:>8}  {f'{ref}  {titles.get(ref, chr(0))}'.rstrip(chr(0)) if ref else 'main wallpaper'}")
+
+
 def cmd_service(action):
     def run(_args):
         r = systemctl(action, SERVICE)
@@ -1145,6 +1326,9 @@ def cmd_state(_args):
     print(json.dumps({"source": cfg.get("source"), "origin": origin, "volume": cfg.get("volume"),
                       "silent": cfg.get("silent"), "fps": cfg.get("fps"), "pause": cfg.get("pause"),
                       "override_wallpaper": cfg.get("override_wallpaper"),
+                      "monitors": [{"connector": m["connector"], "primary": m["primary"],
+                                    "wallpaper": (cfg.get("monitors") or {}).get(m["connector"])}
+                                   for m in (gnome_monitors() if detect_backend(cfg) == "gnome" else [])],
                       **current}))
 
 
@@ -1234,6 +1418,11 @@ def main():
     p.set_defaults(func=cmd_random)
 
     sub.add_parser("pick", help="choose a wallpaper in a dialog (zenity)").set_defaults(func=cmd_pick)
+
+    p = sub.add_parser("monitor", help="GNOME: give a monitor its own wallpaper: wwe monitor HDMI-1 <id|main>")
+    p.add_argument("monitor", nargs="?")
+    p.add_argument("wallpaper", nargs="?")
+    p.set_defaults(func=cmd_monitor)
 
     sub.add_parser("state", help="print the current state as JSON").set_defaults(func=cmd_state)
 
