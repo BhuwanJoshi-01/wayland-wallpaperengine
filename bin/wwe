@@ -557,7 +557,31 @@ def find_engine(cfg):
     return None
 
 
+def nvidia_egl_env(env):
+    """Keep NVIDIA's EGL from loading egl-wayland2, if the older egl-wayland is
+    there too: with egl-wayland2 1.0.2, Wayland events pile up in the renderer,
+    one per frame (about 25 MB an hour at 30 fps). See also
+    https://github.com/Almamu/linux-wallpaperengine/issues/743"""
+    if any(k in env for k in ("__EGL_EXTERNAL_PLATFORM_CONFIG_FILENAMES", "__EGL_EXTERNAL_PLATFORM_CONFIG_DIRS")):
+        return env  # chosen by the user
+    platforms = {}
+    # like EGL: every directory is read, in the order of the file names
+    for d in ("/etc/egl/egl_external_platform.d", "/usr/share/egl/egl_external_platform.d"):
+        for f in Path(d).glob("*.json"):
+            try:
+                platforms[f] = json.loads(f.read_text())["ICD"]["library_path"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+    has = lambda lib: any(lib in path for path in platforms.values())  # noqa: E731
+    if has("libnvidia-egl-wayland2.so") and has("libnvidia-egl-wayland.so"):
+        keep = sorted((f for f, path in platforms.items() if "libnvidia-egl-wayland2.so" not in path),
+                      key=lambda f: f.name)
+        env["__EGL_EXTERNAL_PLATFORM_CONFIG_FILENAMES"] = ":".join(map(str, keep))
+    return env
+
+
 def gpu_env(cfg, env):
+    nvidia_egl_env(env)
     if cfg.get("gpu") == "dgpu":
         env["__NV_PRIME_RENDER_OFFLOAD"] = "1"
         env["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia"
